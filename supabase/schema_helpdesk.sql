@@ -1823,6 +1823,17 @@ select cron.schedule(
   $cron$
 );
 
+-- ── Per-desk auto-response (migration_desk_auto_response.sql) ────────────
+-- Sent once, by helpdesk-inbound, when a brand-new ticket is first created
+-- (SETUP.md "Auto-response"). A desk with no template set sends nothing.
+-- The template is plain HTML; [Name] and [#TICKET-ID] are filled in at send
+-- time (see supabase/functions/helpdesk-inbound/autoResponse.ts). No column
+-- guard like kb_doc_id above: any desk admin may write their own desk's
+-- template, same as tone_notes and signature.
+alter table helpdesk.desk_settings add column if not exists auto_response_html text;
+comment on column helpdesk.desk_settings.auto_response_html is
+  'HTML emailed to the reporter when their ticket is first created. [Name] and [#TICKET-ID] are replaced before sending. Null = no auto-response for this desk.';
+
 -- ── Bootstrap: first super admin ─────────────────────────────────────────
 -- After your first sign-in, run this in the SQL editor (replace the email).
 -- Then create desks and give each at least one admin with set_desk_role().

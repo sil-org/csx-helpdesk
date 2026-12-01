@@ -3,6 +3,8 @@ import { ensureBucket, loadAddressMap, processEmail, ResendClient, verifyWebhook
 import type { Db } from './resend.ts'
 import { formatFrom } from '../_shared/sender.ts'
 import { buildNewTicketEmail } from './notify.ts'
+import { renderAutoResponseHtml } from './autoResponse.ts'
+import { htmlToText } from './parse.ts'
 
 // Receives Resend's `email.received` webhook and turns the email into a
 // ticket (docs/HELPDESK_SPEC.md section 6). People write to their usual
@@ -22,7 +24,9 @@ import { buildNewTicketEmail } from './notify.ts'
 // ingest_inbound dedupes on the Resend email id.
 //
 // Not done here (later phases): reporter detection beyond a "forwarded"
-// flag, acknowledgement emails, sending replies, attachment virus scanning.
+// flag, sending agent replies, attachment virus scanning. The per-desk
+// auto-response (sendAutoResponse, below) is the one acknowledgement email
+// that is built.
 
 Deno.serve(async (req) => {
   if (req.method !== 'POST') return json({ error: 'POST only' }, 405)
@@ -84,6 +88,7 @@ Deno.serve(async (req) => {
         // below), so this can't affect ticket-ingestion reliability or the
         // response to Resend any more than the two already didn't.
         background(draftThenNotify(db, outcome.ticket_id, outcome.message_id))
+        background(sendAutoResponse(db, outcome.ticket_id))
       } else {
         background(triggerDraft(outcome.ticket_id))
         triggerAssigneeNotice(outcome.ticket_id, outcome.message_id)
@@ -211,6 +216,73 @@ async function notifyNewTicket(db: Db, ticketId: string, messageId: string) {
     }))
   } catch (err) {
     console.error('new-ticket notify failed:', (err as Error).message)
+  }
+}
+
+// Emails the reporter once, right when their ticket is first created, from
+// the template a desk admin wrote in Admin > Auto-response. A desk with no
+// template set (desk_settings.auto_response_html null) sends nothing — this
+// is opt-in per desk, not a default every desk gets. Never throws: a failed
+// send must not affect ingestion or make Resend retry.
+//
+// HELPDESK_AUTORESPONSE_TEST_RECIPIENT redirects every auto-response to one
+// address instead of the real reporter, with the real address noted in the
+// subject line — set to kate_brenner@sil.org while this is still being tried
+// out, and unset once a desk is ready for its auto-response to actually
+// reach requesters (SETUP.md "Auto-response").
+async function sendAutoResponse(db: Db, ticketId: string) {
+  try {
+    const sendKey = Deno.env.get('HELPDESK_RESEND_SENDING_API_KEY')
+    if (!sendKey) {
+      console.error('auto-response skipped: HELPDESK_RESEND_SENDING_API_KEY not set')
+      return
+    }
+
+    const { data: ticket, error } = await db.from('tickets')
+      .select('ticket_number, subject, sender_email, current_desk_id, requester:requesters(email, display_name)')
+      .eq('id', ticketId).maybeSingle()
+    if (error || !ticket) throw new Error(error?.message ?? 'ticket not found')
+
+    const { data: settings, error: settingsErr } = await db.from('desk_settings')
+      .select('auto_response_html').eq('desk_id', ticket.current_desk_id).maybeSingle()
+    if (settingsErr) throw settingsErr
+    if (!settings?.auto_response_html) return // this desk hasn't set one up
+
+    const { data: desk, error: deskErr } = await db.from('desks').select('name').eq('id', ticket.current_desk_id).single()
+    if (deskErr) throw deskErr
+
+    const { data: addresses, error: addrErr } = await db.from('desk_addresses')
+      .select('address, is_default_reply').eq('desk_id', ticket.current_desk_id)
+    if (addrErr) throw addrErr
+    const replyAddress = addresses?.find((a: { is_default_reply: boolean }) => a.is_default_reply) ?? addresses?.[0]
+
+    const realTo = ticket.requester?.email ?? ticket.sender_email
+    const testRecipient = Deno.env.get('HELPDESK_AUTORESPONSE_TEST_RECIPIENT')
+    const to = testRecipient || realTo
+    if (!to) return
+
+    const html = renderAutoResponseHtml(settings.auto_response_html, {
+      name: ticket.requester?.display_name ?? null,
+      ticketNumber: ticket.ticket_number,
+    })
+    const subjectBase = ticket.subject && /^re:/i.test(ticket.subject) ? ticket.subject : `Re: ${ticket.subject || `Ticket #${ticket.ticket_number}`}`
+    const subject = testRecipient && testRecipient !== realTo ? `[would go to ${realTo ?? 'unknown'}] ${subjectBase}` : subjectBase
+
+    const res = await fetch('https://api.resend.com/emails', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${sendKey}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        from: formatFrom(desk.name, Deno.env.get('HELPDESK_RESEND_FROM')),
+        to: [to],
+        ...(replyAddress ? { reply_to: replyAddress.address } : {}),
+        subject,
+        text: htmlToText(html),
+        html,
+      }),
+    })
+    if (!res.ok) console.error(`auto-response send failed: ${res.status} ${await res.text()}`)
+  } catch (err) {
+    console.error('auto-response failed:', (err as Error).message)
   }
 }
 

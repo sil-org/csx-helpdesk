@@ -475,18 +475,46 @@ see `supabase/tests/README.md`.
 `helpdesk-inbound` emails every agent and admin on a desk whenever a brand-new
 ticket is created on it (replies to existing tickets don't trigger it). Each
 person gets their own message. It needs `HELPDESK_RESEND_SENDING_API_KEY` and
-`HELPDESK_APP_URL` (also used by `notify-agent-added`); the frontend is
-currently on Amplify, so:
+`HELPDESK_APP_URL` (also used by `notify-agent-added`); the frontend runs on
+Amplify, now behind the custom domain `helpdesk.sil.org`, so:
 
 ```bash
-supabase secrets set HELPDESK_APP_URL=https://main.d3lqctg50qa0pq.amplifyapp.com
+supabase secrets set HELPDESK_APP_URL=https://helpdesk.sil.org
 ```
-
-Update that secret when a real domain replaces the Amplify URL.
 
 Optionally, `HELPDESK_NEW_TICKET_NOTIFY=a@sil.org,b@sil.org` adds extra
 recipients on every desk (e.g. someone who isn't an agent). Leave it unset
 otherwise.
+
+## Auto-response
+
+`helpdesk-inbound` emails the reporter once, right when their ticket is first
+created (replies to existing tickets don't trigger it), from the template a
+desk admin writes in **Admin > &lt;desk&gt; > Auto-response**. It's
+per-desk and opt-in: a desk with no template set (`desk_settings.auto_response_html`
+null) sends nothing. On a project that already has `schema_helpdesk.sql`, run
+`supabase/migration_desk_auto_response.sql` once in the SQL editor to add the
+column; fresh setups already have it.
+
+The template is plain HTML; write `[Name]` and `[#TICKET-ID]` anywhere in it
+and they're filled in before sending (a missing name falls back to "there").
+It needs the same `HELPDESK_RESEND_SENDING_API_KEY` as the alerts above.
+
+While a desk's auto-response is still being tried out, set
+`HELPDESK_AUTORESPONSE_TEST_RECIPIENT` so every auto-response for every desk
+goes to one tester address instead of the real reporter (the real address is
+noted in the subject line, e.g. `[would go to someone@sil.org] Re: ...`):
+
+```bash
+supabase secrets set HELPDESK_AUTORESPONSE_TEST_RECIPIENT=kate_brenner@sil.org
+```
+
+Unset that secret (`supabase secrets unset HELPDESK_AUTORESPONSE_TEST_RECIPIENT`)
+once a desk is ready for requesters to actually receive it.
+
+`supabase/seed_ghd_auto_response.sql` seeds the Global IT Help Desk's (`ghd`)
+first template from the one already drafted for it; running it is optional —
+the same content can always be pasted into Admin instead.
 
 ## Per-desk knowledge bases
 

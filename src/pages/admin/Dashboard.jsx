@@ -44,9 +44,9 @@ export default function AdminDashboard() {
   }
 
   async function loadSettings(deskId) {
-    const { data, error } = await hd.from('desk_settings').select('tone_notes, signature, kb_doc_id, kb_shared').eq('desk_id', deskId).maybeSingle()
+    const { data, error } = await hd.from('desk_settings').select('tone_notes, signature, kb_doc_id, kb_shared, auto_response_html').eq('desk_id', deskId).maybeSingle()
     if (error) { setError(error.message); return }
-    setSettings(data ?? { tone_notes: null, signature: null, kb_doc_id: null, kb_shared: false })
+    setSettings(data ?? { tone_notes: null, signature: null, kb_doc_id: null, kb_shared: false, auto_response_html: null })
   }
 
   // Which other desks are sharing a KB, which of them this desk uses, and
@@ -409,6 +409,39 @@ export default function AdminDashboard() {
                     className="min-h-[60px] w-full px-2.5 py-2 border border-gray-300 rounded-lg text-sm resize-y"
                   />
                 </div>
+              </Card>
+            )}
+
+            {settings && (
+              <Card>
+                <div className="text-base font-bold">Auto-response</div>
+                <div className="text-xs text-gray-500 -mt-2">
+                  Sent once, automatically, the moment a new ticket is created on this desk — before an agent has looked at it.
+                  Leave blank to send nothing. Write <code>[Name]</code> and <code>[#TICKET-ID]</code> anywhere and they&apos;ll be
+                  filled in; HTML is fine (this is an email, not a note).
+                </div>
+                <div>
+                  <Label>HTML</Label>
+                  <textarea
+                    defaultValue={settings.auto_response_html ?? ''}
+                    onBlur={(e) => updateSettings({ auto_response_html: e.target.value || null })}
+                    placeholder="<p>Hi [Name], thanks for reaching out&hellip; Your ticket number is [#TICKET-ID].</p>"
+                    spellCheck={false}
+                    className="min-h-[220px] w-full px-2.5 py-2 border border-gray-300 rounded-lg text-xs font-mono resize-y"
+                  />
+                </div>
+                {settings.auto_response_html && (
+                  <div>
+                    <Label>Preview</Label>
+                    <iframe
+                      key={settings.auto_response_html}
+                      title="Auto-response preview"
+                      sandbox=""
+                      srcDoc={settings.auto_response_html.replaceAll('[Name]', 'Jamie').replaceAll('[#TICKET-ID]', '#1234')}
+                      className="w-full h-[420px] border border-gray-200 rounded-lg bg-white"
+                    />
+                  </div>
+                )}
               </Card>
             )}
 
