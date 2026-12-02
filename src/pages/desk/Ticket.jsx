@@ -2,6 +2,8 @@ import { useEffect, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import AppLayout from '../../components/AppLayout'
 import StatusPill from '../../components/StatusPill'
+import NoteEditor from '../../components/NoteEditor'
+import NoteMarkdown from '../../components/NoteMarkdown'
 import { useAuth } from '../../context/AuthContext'
 import { useHelpdesk } from '../../context/HelpdeskContext'
 import { getLinks } from '../../navLinks'
@@ -120,7 +122,7 @@ export default function Ticket() {
 
   function useDraft() {
     setMode('reply')
-    setBody(draft.body)
+    updateBody(draft.body)
     setLoadedDraftId(draft.id)
   }
 
@@ -154,6 +156,21 @@ export default function Ticket() {
     const { error } = await hd.rpc('reassign_reporter', { p_ticket_id: ticket.id, p_email: email, p_display_name: name || null })
     if (error) setError(error.message)
     else { setReassignOpen(false); setReassignEmail(''); setReassignName(''); setToast('Reporter confirmed'); reload() }
+  }
+
+  // Unsent text is kept per ticket and per tab (reply / note) in localStorage,
+  // so leaving the page and coming back doesn't wipe what the agent typed.
+  const draftKey = `hd-compose:${slug}:${ticketNumber}:${mode}`
+  useEffect(() => {
+    try { setBody(localStorage.getItem(draftKey) ?? '') } catch { setBody('') }
+  }, [draftKey])
+
+  function updateBody(value) {
+    setBody(value)
+    try {
+      if (value) localStorage.setItem(draftKey, value)
+      else localStorage.removeItem(draftKey)
+    } catch { /* storage unavailable: the draft just won't persist */ }
   }
 
   useEffect(() => { reload() }, [ticketNumber]) // eslint-disable-line react-hooks/exhaustive-deps
@@ -194,7 +211,7 @@ export default function Ticket() {
     }
 
     setSending(false)
-    setBody('')
+    updateBody('')
     // A public reply retires whatever draft was active, whether it was used
     // as-is, edited, or ignored entirely — either way it's no longer "the"
     // suggestion for this ticket once something's actually been sent. The
@@ -389,12 +406,16 @@ export default function Ticket() {
                 <div className="text-sm font-bold" style={{ color: isNote ? '#5c3700' : '#034D8A' }}>
                   {isNote ? 'Internal note. Only agents on this desk will see this.' : 'Public reply. The reporter and CCs will receive this by email.'}
                 </div>
-                <textarea
-                  value={body}
-                  onChange={(e) => setBody(e.target.value)}
-                  placeholder={isNote ? 'Write a note for your team...' : 'Write your reply to the reporter...'}
-                  className="min-h-[120px] p-3 border border-gray-300 rounded-lg text-[15px] resize-y"
-                />
+                {isNote ? (
+                  <NoteEditor value={body} onChange={updateBody} placeholder="Write a note for your team..." />
+                ) : (
+                  <textarea
+                    value={body}
+                    onChange={(e) => updateBody(e.target.value)}
+                    placeholder="Write your reply to the reporter..."
+                    className="min-h-[120px] p-3 border border-gray-300 rounded-lg text-[15px] resize-y"
+                  />
+                )}
                 <div className="flex flex-wrap items-center gap-3 justify-between">
                   <div className="text-xs" style={{ color: isNote ? '#5c3700' : '#034D8A' }}>
                     {isNote ? 'Not emailed to anyone.' : `Sends from the ${desk.name} address.`}
@@ -756,9 +777,13 @@ function MessageBody({ text, atts, internal }) {
   const rest = (atts ?? []).filter((a) => !usedIds.has(a.id))
   return (
     <>
-      <div className={`text-[15px] leading-relaxed whitespace-pre-wrap ${internal ? 'text-[#3d2800]' : 'text-gray-900'}`}>
-        {nodes}
-      </div>
+      {internal ? (
+        <NoteMarkdown text={text} />
+      ) : (
+        <div className="text-[15px] leading-relaxed whitespace-pre-wrap text-gray-900">
+          {nodes}
+        </div>
+      )}
       {rest.length > 0 && (
         <div className="flex flex-wrap gap-2 pt-1">
           {rest.map((a) => <Attachment key={a.id} att={a} />)}
