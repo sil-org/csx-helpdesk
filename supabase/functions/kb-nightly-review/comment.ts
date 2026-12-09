@@ -5,6 +5,11 @@
 // number only — never quoted ticket content, since anyone with the Doc can
 // read comments. No Deno/network APIs here so it's unit-testable with plain
 // Node (see comment.test.ts).
+//
+// There is no review page: review happens in the Doc's own comment thread.
+// A reviewer email in Drive's comment-mention form (a bare "+their@email")
+// is recognized the same as typing it in the Docs UI — it tags that person
+// and emails them, as long as they already have access to the Doc.
 
 export interface ProposalForComment {
   kind: 'new' | 'amend'
@@ -14,11 +19,12 @@ export interface ProposalForComment {
   sourceTicketNumbers: number[]
 }
 
-export function buildBatchedComment(proposals: ProposalForComment[]): string {
+export function buildBatchedComment(proposals: ProposalForComment[], mentionEmail?: string | null): string {
   const lines: string[] = [
-    `${proposals.length} proposed knowledge-base ${proposals.length === 1 ? 'change' : 'changes'} from tonight's review of ` +
-    `agent corrections to AI drafts. Each also appears in this desk's review queue in the app — approve, edit or reject ` +
-    `there; nothing here is applied automatically.`,
+    `${mentionEmail ? `+${mentionEmail} ` : ''}${proposals.length} proposed knowledge-base ` +
+    `${proposals.length === 1 ? 'change' : 'changes'} from tonight's review of agent corrections to AI drafts. ` +
+    `Reply here to discuss, edit the entry yourself, then resolve this comment once it's applied — nothing here ` +
+    `changes the document on its own.`,
   ]
   proposals.forEach((p, i) => {
     lines.push('')

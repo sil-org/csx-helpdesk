@@ -663,21 +663,30 @@ this job only reads drafts that already have an `outcome`.
 1. **Database.** Run `supabase/migration_kb_nightly_review.sql` once in the
    SQL editor, on a project that already has
    `migration_kb_learning_loop.sql`. It adds `helpdesk.corpus_proposals`
-   (one row per proposed change — see the file for its columns),
-   `ticket_drafts.reviewed_for_learning_at` (so the same diff is never
-   re-classified), the `decide_corpus_proposal(id, status, proposed_text?)`
-   RPC a desk admin uses to approve, reject, or (after pasting the approved
-   text into the Doc) mark a proposal applied, and the nightly cron schedule
-   itself. Fresh setups skip it: `schema_helpdesk.sql` already includes it.
+   (one row per proposed change, used mainly so a recurring correction is
+   merged rather than proposed again every night — see the file for its
+   columns), `ticket_drafts.reviewed_for_learning_at` (so the same diff is
+   never re-classified), the `decide_corpus_proposal(id, status,
+   proposed_text?)` RPC (optional — see step 4), and the nightly cron
+   schedule itself. Fresh setups skip it: `schema_helpdesk.sql` already
+   includes it.
 2. **Doc access.** The service account needs *comment* access (not just view)
    to each desk's KB Doc — share it again at Doc comment level, or Editor if
    that's simpler; its token is scoped to Drive but its actual power is
    bounded by whatever access the Doc itself grants it.
-3. **Deploy.** `supabase functions deploy kb-nightly-review --no-verify-jwt`;
-   the GitHub Action does this on push to `main`. It uses the same
-   `HELPDESK_KB_REFRESH_SECRET` / Vault secret
+3. **Deploy and who gets tagged.** `supabase functions deploy kb-nightly-review
+   --no-verify-jwt`; the GitHub Action does this on push to `main`. Set
+   `HELPDESK_KB_REVIEW_MENTION` to the email that should be @-mentioned (and
+   emailed by Google) in each batched comment — they need their own access to
+   the Doc already, or Drive won't be able to tag them:
+
+   ```bash
+   supabase secrets set HELPDESK_KB_REVIEW_MENTION=kate_brenner@sil.org
+   ```
+
+   It uses the same `HELPDESK_KB_REFRESH_SECRET` / Vault secret
    (`helpdesk_kb_refresh_secret`) as `refresh-kb-cache`, and the same
-   `HELPDESK_ANTHROPIC_API_KEY` as `generate-draft` — nothing new to
+   `HELPDESK_ANTHROPIC_API_KEY` as `generate-draft` — nothing else new to
    configure. It runs nightly at 3:35am, after the KB refresh (3:17) and
    before the ticket purge (3:41). Run it now by hand:
 
@@ -693,20 +702,21 @@ this job only reads drafts that already have an `outcome`.
    reviewed and how many proposals were created, merged into an existing
    pending proposal, or skipped as a near-duplicate of one already decided,
    plus whether a Doc comment was posted (nothing is posted when a desk has
-   no new proposals that run).
-4. **Review.** Until there's an Admin screen for this, call
-   `decide_corpus_proposal` from the SQL editor (or `psql`) to approve, reject
-   or mark a proposal applied:
+   no new proposals that run). **First run:** confirm the mention actually
+   worked and notified the tagged person — the "+email in plain comment
+   text" trick is the same one the Docs UI itself uses, but it's worth
+   checking once against a real Doc rather than assuming.
+4. **Review.** There is no review page: review happens in the Doc's own
+   comment thread. The tagged person gets Google's own notification, replies
+   there to discuss it, edits the entry into the Doc themselves, then
+   resolves the comment once it's applied — the same as resolving anyone
+   else's comment in a Doc. `decide_corpus_proposal` is only there if you
+   also want that decision recorded in the database (mainly so dedup can see
+   a past rejection); it's optional, not part of the normal flow:
 
    ```sql
-   select * from helpdesk.corpus_proposals where desk_id = (select id from helpdesk.desks where slug = 'ghd') and status = 'pending';
-   select helpdesk.decide_corpus_proposal('<proposal id>', 'approved');
-   -- after pasting the approved text into the Doc by hand:
-   select helpdesk.decide_corpus_proposal('<proposal id>', 'applied');
+   select helpdesk.decide_corpus_proposal('<proposal id>', 'rejected');
    ```
-
-   A desk admin can also edit the text while approving:
-   `select helpdesk.decide_corpus_proposal('<id>', 'approved', 'the edited proposed text');`
 
 Test it with `npm run test:kbnightly` (the classifier prompt, the dedup logic,
 and the batched comment text — the three pieces that don't need a live

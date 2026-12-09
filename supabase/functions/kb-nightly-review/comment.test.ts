@@ -31,3 +31,13 @@ test('buildBatchedComment never includes ticket content, only ticket numbers', (
   const text = buildBatchedComment([{ kind: 'new', proposed_text: 'A generic fact.', sourceTicketNumbers: [42] }])
   assert.doesNotMatch(text, /reporter|email|@/)
 })
+
+test('buildBatchedComment tags the reviewer with a leading "+email", the form Drive turns into a mention', () => {
+  const text = buildBatchedComment([{ kind: 'new', proposed_text: 'Something.', sourceTicketNumbers: [5] }], 'kate_brenner@sil.org')
+  assert.match(text, /^\+kate_brenner@sil\.org 1 proposed knowledge-base change/)
+})
+
+test('buildBatchedComment has no mention at all when no reviewer email is given', () => {
+  const text = buildBatchedComment([{ kind: 'new', proposed_text: 'Something.', sourceTicketNumbers: [5] }])
+  assert.doesNotMatch(text, /^\+/)
+})

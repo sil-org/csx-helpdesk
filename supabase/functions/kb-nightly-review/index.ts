@@ -13,11 +13,16 @@ import type { ProposalForComment } from './comment.ts'
 // real knowledge correction, and if so proposes a knowledge-base change —
 // deduplicated against what's already pending or decided, then delivered as
 // one batched comment on the desk's Doc (the service account there is a
-// commenter only; see test-kb-comment, now replaced by this). A person
-// approves, edits and applies every proposal; nothing here changes the Doc
-// itself. Run nightly by pg_cron (after the KB refresh, so target_entry_ref
-// matching sees today's Doc), or on demand with the same x-helpdesk-secret as
-// refresh-kb-cache.
+// commenter only; see test-kb-comment, now replaced by this), tagging
+// HELPDESK_KB_REVIEW_MENTION if set. There is no separate review page: the
+// reviewer sees the Doc's own comment-notification email, replies or edits
+// the Doc directly, and resolves the comment once applied — nothing here
+// changes the Doc itself. corpus_proposals is kept mainly so a recurring
+// correction is recognized and merged rather than proposed again every
+// night; decide_corpus_proposal exists if anyone wants to also record a
+// decision there, but it's optional. Run nightly by pg_cron (after the KB
+// refresh, so target_entry_ref matching sees today's Doc), or on demand with
+// the same x-helpdesk-secret as refresh-kb-cache.
 //
 // What this does NOT do yet (spec section 11's other signal): the on-resolve
 // "Covered / Wrong or out of date / Missing" rating. That needs its own
@@ -176,7 +181,7 @@ async function reviewDesk(db: Db, deskId: string, kbDocId: string, apiKey: strin
 
   let commentPosted = false
   if (delivered.length) {
-    const commentText = buildBatchedComment(delivered)
+    const commentText = buildBatchedComment(delivered, Deno.env.get('HELPDESK_KB_REVIEW_MENTION'))
     const res = await fetch(`${DRIVE}/files/${kbDocId}/comments?fields=id&supportsAllDrives=true`, {
       method: 'POST',
       headers: { Authorization: `Bearer ${driveToken}`, 'Content-Type': 'application/json' },
