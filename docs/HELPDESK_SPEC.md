@@ -212,8 +212,8 @@ Behaviour by confidence:
 7. **Per-desk knowledge bases and automatic AI drafts, then the learning loop:**
    a. Per-desk KB Docs, share and use-as-source toggles, per-section visibility. *(Built: the schema (`schema_helpdesk.sql`, and `migration_kb_learning_loop.sql` for existing projects), `refresh-kb-cache`, `generate-draft/kb.ts`, the admin Knowledge base card. Not yet deployed or run against live Docs.)*
    b. Link each draft to the reply sent; capture the difference. *(Built: `record_draft_outcome` and the ticket screen. Not yet deployed.)*
-   c. Nightly job: classify differences and ratings, deduplicate, write proposals.
-   d. Delivery as one batched Doc comment per desk; approve, reject and applied tracked in the app.
+   c. Nightly job: classify differences and ratings, deduplicate, write proposals. *(Built, differences only: `kb-nightly-review` (`classify.ts`, `dedupe.ts`), `migration_kb_nightly_review.sql`'s `corpus_proposals` table and `ticket_drafts.reviewed_for_learning_at`. Not yet built: the on-resolve "Covered / Wrong or out of date / Missing" rating and its clustering, so "Missing" gaps are never proposed yet, only draft-versus-sent corrections. Not yet deployed or run against a live Doc.)*
+   d. Delivery as one batched Doc comment per desk; approve, reject and applied tracked in the app. *(Built: the comment delivery (`kb-nightly-review`, replacing the `test-kb-comment` throwaway) and `decide_corpus_proposal()` to approve/reject/apply. Not yet built: an Admin screen for this — `decide_corpus_proposal` is called from the SQL editor for now, see SETUP.md.)*
 8. **SLA, reports, nudge, auto-close, satisfaction rating.**
 9. **SSO swap; per-desk alias cutover and YouTrack retirement.** *(SSO swap: app code built — `signInWithSSO()`, `helpdesk.resolve_profile_sso()` (`schema_helpdesk.sql`, `migration_sso_auth.sql` for existing projects). Not yet deployed: registering the in-house SAML IdP with Supabase, enabling the SSO add-on, and the per-user Google-identity cutover — see SETUP.md step 2.)*
 

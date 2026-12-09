@@ -1834,6 +1834,106 @@ alter table helpdesk.desk_settings add column if not exists auto_response_html t
 comment on column helpdesk.desk_settings.auto_response_html is
   'HTML emailed to the reporter when their ticket is first created. [Name] and [#TICKET-ID] are replaced before sending. Null = no auto-response for this desk.';
 
+-- ── Nightly knowledge-base review (migration_kb_nightly_review.sql) ──────
+-- The learning loop's draft-versus-sent signal (spec section 11, build order
+-- item 7c/7d): the kb-nightly-review edge function finds each AI draft an
+-- agent edited or rewrote, classifies the difference, and proposes a
+-- knowledge-base change here when it's a real correction. A person approves,
+-- edits and applies every proposal; nothing here changes a Doc by itself.
+
+-- So the nightly job never re-classifies the same diff twice: set once it
+-- has been looked at, never cleared.
+alter table helpdesk.ticket_drafts add column if not exists reviewed_for_learning_at timestamptz;
+
+-- source_ticket_ids are ticket ids (not numbers), looked up when shown, so a
+-- ticket number never has to be guessed or duplicated here. comment_id is the
+-- Doc comment (if any) the proposal was delivered in — the service account
+-- only has commenter access to each desk's Doc, so this never lets it edit
+-- the Doc.
+create table if not exists helpdesk.corpus_proposals (
+  id uuid primary key default gen_random_uuid(),
+  desk_id uuid not null references helpdesk.desks(id) on delete cascade,
+  kind text not null check (kind in ('new', 'amend')),
+  target_entry_ref text,
+  proposed_text text not null,
+  source_ticket_ids uuid[] not null default '{}',
+  origin text not null check (origin in ('on_resolve_rating', 'nightly_digest', 'draft_diff')),
+  status text not null default 'pending' check (status in ('pending', 'approved', 'rejected', 'applied')),
+  proposed_by uuid references public.profiles(id),
+  reviewed_by uuid references public.profiles(id),
+  reviewed_at timestamptz,
+  applied_at timestamptz,
+  comment_id text,
+  created_at timestamptz not null default now()
+);
+create index if not exists corpus_proposals_desk_id_idx on helpdesk.corpus_proposals(desk_id, status);
+
+alter table helpdesk.corpus_proposals enable row level security;
+
+drop policy if exists corpus_proposals_select on helpdesk.corpus_proposals;
+create policy corpus_proposals_select on helpdesk.corpus_proposals for select to authenticated
+  using (helpdesk.is_desk_agent(desk_id));
+
+grant select on helpdesk.corpus_proposals to authenticated;
+grant all on helpdesk.corpus_proposals to service_role;
+
+-- A desk admin approves, rejects, or (after pasting the approved text into
+-- the Doc by hand) marks a proposal applied. A function rather than a column
+-- grant, same reasoning as record_draft_outcome.
+create or replace function helpdesk.decide_corpus_proposal(p_id uuid, p_status text, p_proposed_text text default null)
+returns helpdesk.corpus_proposals
+language plpgsql security definer set search_path = helpdesk, public as $$
+declare
+  v helpdesk.corpus_proposals;
+begin
+  select * into v from helpdesk.corpus_proposals where id = p_id;
+  if not found or not helpdesk.is_desk_admin(v.desk_id) then
+    raise exception 'not allowed' using errcode = '42501';
+  end if;
+
+  if p_status not in ('approved', 'rejected', 'applied') then
+    raise exception 'p_status must be approved, rejected or applied' using errcode = '22023';
+  end if;
+  if p_status in ('approved', 'rejected') and v.status <> 'pending' then
+    raise exception 'only a pending proposal can be approved or rejected' using errcode = '22023';
+  end if;
+  if p_status = 'applied' and v.status not in ('pending', 'approved') then
+    raise exception 'only a pending or approved proposal can be marked applied' using errcode = '22023';
+  end if;
+
+  update helpdesk.corpus_proposals
+  set status = p_status,
+      proposed_text = coalesce(p_proposed_text, proposed_text),
+      reviewed_by = case when p_status in ('approved', 'rejected') then public.current_profile_id() else reviewed_by end,
+      reviewed_at = case when p_status in ('approved', 'rejected') then now() else reviewed_at end,
+      applied_at = case when p_status = 'applied' then now() else applied_at end
+  where id = p_id
+  returning * into v;
+  return v;
+end $$;
+revoke all on function helpdesk.decide_corpus_proposal(uuid, text, text) from public;
+grant execute on function helpdesk.decide_corpus_proposal(uuid, text, text) to authenticated, service_role;
+
+-- Same Vault secret as the daily KB refresh above. Runs after it (3:17) so
+-- target_entry_ref matching sees today's Doc content, and before the purge
+-- job (3:41).
+select cron.unschedule(jobid) from cron.job where jobname = 'helpdesk-kb-nightly-review';
+
+select cron.schedule(
+  'helpdesk-kb-nightly-review',
+  '35 3 * * *',
+  $cron$
+  select net.http_post(
+    url := 'https://lxomebvymgolbzgkxqgu.supabase.co/functions/v1/kb-nightly-review',
+    headers := jsonb_build_object(
+      'Content-Type', 'application/json',
+      'x-helpdesk-secret', (select decrypted_secret from vault.decrypted_secrets where name = 'helpdesk_kb_refresh_secret')
+    ),
+    body := '{}'::jsonb
+  );
+  $cron$
+);
+
 -- ── Bootstrap: first super admin ─────────────────────────────────────────
 -- After your first sign-in, run this in the SQL editor (replace the email).
 -- Then create desks and give each at least one admin with set_desk_role().

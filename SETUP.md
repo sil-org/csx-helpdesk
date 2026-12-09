@@ -642,6 +642,76 @@ folder; the sync copies every Google Doc in it into the database.
 Test it with `npm run test:kbsync` (it runs the whole sync against a fake Drive
 and database).
 
+## Nightly knowledge-base review (the learning loop)
+
+`kb-nightly-review` is the draft-versus-sent half of the learning loop (spec
+section 11, build order item 7c/7d): every night, for each desk that has a
+knowledge-base Doc (`desk_settings.kb_doc_id`), it finds each AI draft an
+agent edited or rewrote before sending (`ticket_drafts.outcome`, already
+captured by `record_draft_outcome` on the ticket screen), asks Claude whether
+the difference is a real knowledge correction worth proposing, a style
+change, or just personalization for that one requester — and if it's a real
+correction, proposes it, deduplicated against what's already pending or
+decided for that desk.
+
+**What it does not do:** touch the Doc itself (a person always applies the
+text by hand after approving it), or read the other learning-loop signal from
+the spec — the on-resolve "Covered / Wrong or out of date / Missing" KB
+rating. That needs its own schema and ticket-screen UI and isn't built yet;
+this job only reads drafts that already have an `outcome`.
+
+1. **Database.** Run `supabase/migration_kb_nightly_review.sql` once in the
+   SQL editor, on a project that already has
+   `migration_kb_learning_loop.sql`. It adds `helpdesk.corpus_proposals`
+   (one row per proposed change — see the file for its columns),
+   `ticket_drafts.reviewed_for_learning_at` (so the same diff is never
+   re-classified), the `decide_corpus_proposal(id, status, proposed_text?)`
+   RPC a desk admin uses to approve, reject, or (after pasting the approved
+   text into the Doc) mark a proposal applied, and the nightly cron schedule
+   itself. Fresh setups skip it: `schema_helpdesk.sql` already includes it.
+2. **Doc access.** The service account needs *comment* access (not just view)
+   to each desk's KB Doc — share it again at Doc comment level, or Editor if
+   that's simpler; its token is scoped to Drive but its actual power is
+   bounded by whatever access the Doc itself grants it.
+3. **Deploy.** `supabase functions deploy kb-nightly-review --no-verify-jwt`;
+   the GitHub Action does this on push to `main`. It uses the same
+   `HELPDESK_KB_REFRESH_SECRET` / Vault secret
+   (`helpdesk_kb_refresh_secret`) as `refresh-kb-cache`, and the same
+   `HELPDESK_ANTHROPIC_API_KEY` as `generate-draft` — nothing new to
+   configure. It runs nightly at 3:35am, after the KB refresh (3:17) and
+   before the ticket purge (3:41). Run it now by hand:
+
+   ```bash
+   curl -X POST https://YOUR_PROJECT_REF.supabase.co/functions/v1/kb-nightly-review \
+     -H "x-helpdesk-secret: $HELPDESK_KB_REFRESH_SECRET" \
+     -H "Content-Type: application/json" \
+     -d '{}'
+   ```
+
+   With `{}` it covers every desk that has a KB Doc. Add `"desk_id": "<uuid>"`
+   to limit it to one desk. The reply lists, per desk, how many drafts were
+   reviewed and how many proposals were created, merged into an existing
+   pending proposal, or skipped as a near-duplicate of one already decided,
+   plus whether a Doc comment was posted (nothing is posted when a desk has
+   no new proposals that run).
+4. **Review.** Until there's an Admin screen for this, call
+   `decide_corpus_proposal` from the SQL editor (or `psql`) to approve, reject
+   or mark a proposal applied:
+
+   ```sql
+   select * from helpdesk.corpus_proposals where desk_id = (select id from helpdesk.desks where slug = 'ghd') and status = 'pending';
+   select helpdesk.decide_corpus_proposal('<proposal id>', 'approved');
+   -- after pasting the approved text into the Doc by hand:
+   select helpdesk.decide_corpus_proposal('<proposal id>', 'applied');
+   ```
+
+   A desk admin can also edit the text while approving:
+   `select helpdesk.decide_corpus_proposal('<id>', 'approved', 'the edited proposed text');`
+
+Test it with `npm run test:kbnightly` (the classifier prompt, the dedup logic,
+and the batched comment text — the three pieces that don't need a live
+Claude call, Google token or database to check).
+
 ### Prompt caching for drafts (optional setting)
 
 Every draft sends the desk's whole knowledge base to Claude. Anthropic can keep
