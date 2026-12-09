@@ -39,15 +39,20 @@ export function senderTrustNote(trust: SenderTrust | undefined): string | null {
   return null
 }
 
-// How long Anthropic keeps the stable part of the prompt cached: '5m' (the
-// default), '1h', or 'off'. Reading cached text costs a tenth of normal input
+// How long Anthropic keeps the stable part of the prompt cached: 'off' (the
+// default), '5m', or '1h'. Reading cached text costs a tenth of normal input
 // price; writing it costs 1.25x ('5m') or 2x ('1h'), so caching only saves
-// money when the same desk drafts again before the entry expires.
+// money when the same desk (and sender-trust tier) drafts again before the
+// entry expires. At this app's real volume (~800 tickets/year across all
+// desks) that almost never happens before either TTL lapses, so caching
+// defaults off; set HELPDESK_PROMPT_CACHE to '5m' or '1h' if a desk's volume
+// ever justifies it, and confirm with the cache_read/cache_write numbers in
+// the generate-draft usage logs before leaving it on.
 export type PromptCache = 'off' | '5m' | '1h'
 
 export function parsePromptCache(value: string | undefined | null): PromptCache {
   const v = (value ?? '').trim().toLowerCase()
-  return v === 'off' || v === '1h' ? v : '5m'
+  return v === '5m' || v === '1h' ? v : 'off'
 }
 
 export interface SystemBlock {
@@ -79,7 +84,7 @@ export function buildSystemBlocks(opts: SystemPromptOpts): SystemBlock[] {
     stable.push(`KNOWLEDGE BASE (the team's knowledge base doc — prefer this over general knowledge for contact addresses, procedures, escalation paths and pricing; if a section is flagged as contested or unresolved, don't state it as settled fact, either avoid the contested detail or say you'll confirm the current details):\n${opts.kbContent}`)
   }
 
-  const cache = opts.cache ?? '5m'
+  const cache = opts.cache ?? 'off'
   const first: SystemBlock = { type: 'text', text: stable.join('\n\n') }
   if (cache !== 'off') first.cache_control = cache === '1h' ? { type: 'ephemeral', ttl: '1h' } : { type: 'ephemeral' }
 

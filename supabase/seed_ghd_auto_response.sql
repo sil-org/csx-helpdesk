@@ -226,10 +226,34 @@ set auto_response_html = $autoresponse$
       </div>
 
       <div class="card">
-        <span class="card-icon" style="color: #0F6E56;">📦</span>
+        <span class="card-icon" style="color: #0F6E56;">📖</span>
         <div>
-          <p class="card-title">Other SIL products</p>
-          <p class="card-body">Rev79 · Paratext — links coming soon. Our team will assist you directly.</p>
+          <p class="card-title">Paratext help</p>
+          <p class="card-body">Email <a class="link-green" href="mailto:help@paratext.org">help@paratext.org</a></p>
+        </div>
+      </div>
+
+      <div class="card">
+        <span class="card-icon" style="color: #0F6E56;">🌐</span>
+        <div>
+          <p class="card-title">Rev79 help</p>
+          <p class="card-body">Email <a class="link-green" href="mailto:rev79_helpdesk@sil.org">rev79_helpdesk@sil.org</a></p>
+        </div>
+      </div>
+
+      <div class="card">
+        <span class="card-icon" style="color: #0F6E56;">🧑‍💼</span>
+        <div>
+          <p class="card-title">Workday / HR systems help</p>
+          <p class="card-body">Email <a class="link-green" href="mailto:hrsystemsupport@sil.org">hrsystemsupport@sil.org</a></p>
+        </div>
+      </div>
+
+      <div class="card">
+        <span class="card-icon" style="color: #0F6E56;">🏢</span>
+        <div>
+          <p class="card-title">Dallas ILC Helpdesk</p>
+          <p class="card-body">Email <a class="link-green" href="mailto:helpdesk_dallas@sil.org">helpdesk_dallas@sil.org</a></p>
         </div>
       </div>
 

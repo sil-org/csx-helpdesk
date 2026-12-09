@@ -20,7 +20,7 @@ import type { KbSource } from './kb.ts'
 
 const ANTHROPIC_MODEL = Deno.env.get('HELPDESK_DRAFT_MODEL') || 'claude-sonnet-5-5'
 const ANTHROPIC_API_URL = 'https://api.anthropic.com/v1/messages'
-// '5m' (default), '1h' or 'off': how long the stable part of the prompt (rules,
+// 'off' (default), '5m' or '1h': how long the stable part of the prompt (rules,
 // desk tone, knowledge base) stays cached at Anthropic. See prompt.ts.
 const PROMPT_CACHE = parsePromptCache(Deno.env.get('HELPDESK_PROMPT_CACHE'))
 

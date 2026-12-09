@@ -83,12 +83,11 @@ Deno.serve(async (req) => {
     )
     if (outcome.status === 'ingested') {
       if (outcome.created) {
-        // Wait for the draft before emailing agents, so the alert can
-        // include it — still entirely in the background (background(),
+        // Wait for the draft before emailing agents or the reporter, so both
+        // can include it — still entirely in the background (background(),
         // below), so this can't affect ticket-ingestion reliability or the
         // response to Resend any more than the two already didn't.
-        background(draftThenNotify(db, outcome.ticket_id, outcome.message_id))
-        background(sendAutoResponse(db, outcome.ticket_id))
+        background(draftThenRespond(db, outcome.ticket_id, outcome.message_id))
       } else {
         background(triggerDraft(outcome.ticket_id))
         triggerAssigneeNotice(outcome.ticket_id, outcome.message_id)
@@ -106,8 +105,8 @@ Deno.serve(async (req) => {
 // retries the whole thing on timeout) — a failed draft call just means no
 // draft, a soft failure, not a broken ticket. Callers run this in the
 // background (via background(), below) rather than awaiting it before
-// responding; draftThenNotify awaits it only to sequence the notify email
-// after it, not to gate the response.
+// responding; draftThenRespond awaits it only to sequence the notify email
+// and auto-response after it, not to gate the response.
 function triggerDraft(ticketId: string): Promise<void> {
   return fetch(`${Deno.env.get('SUPABASE_URL')}/functions/v1/generate-draft`, {
     method: 'POST',
@@ -119,12 +118,16 @@ function triggerDraft(ticketId: string): Promise<void> {
   }).then(() => {}).catch((err) => console.error('generate-draft trigger failed:', err.message))
 }
 
-// New ticket only: generate the draft first so the new-ticket alert can
-// include it, then send that alert. Both steps are soft failures — an error
-// in either is logged (inside each function) and never thrown here.
-async function draftThenNotify(db: Db, ticketId: string, messageId: string) {
+// New ticket only: generate the draft first so both the new-ticket alert and
+// the reporter's auto-response can include it, then send those. All three
+// steps are soft failures — an error in any is logged (inside each function)
+// and never thrown here.
+async function draftThenRespond(db: Db, ticketId: string, messageId: string) {
   await triggerDraft(ticketId)
-  await notifyNewTicket(db, ticketId, messageId)
+  await Promise.all([
+    notifyNewTicket(db, ticketId, messageId),
+    sendAutoResponse(db, ticketId),
+  ])
 }
 
 // A requester reply on an existing ticket emails its assigned agent (a no-op
@@ -152,7 +155,7 @@ function background(p: Promise<unknown>) {
 // Emails every agent and admin on the ticket's desk when a brand-new ticket
 // is created, plus any extra addresses in HELPDESK_NEW_TICKET_NOTIFY
 // (comma-separated, optional). Includes the message that opened the ticket
-// and (by the time this runs — see draftThenNotify) the AI's suggested
+// and (by the time this runs — see draftThenRespond) the AI's suggested
 // reply, if one was generated. Never throws: a failed alert must not affect
 // ingestion or make Resend retry.
 async function notifyNewTicket(db: Db, ticketId: string, messageId: string) {
@@ -220,10 +223,12 @@ async function notifyNewTicket(db: Db, ticketId: string, messageId: string) {
 }
 
 // Emails the reporter once, right when their ticket is first created, from
-// the template a desk admin wrote in Admin > Auto-response. A desk with no
-// template set (desk_settings.auto_response_html null) sends nothing — this
-// is opt-in per desk, not a default every desk gets. Never throws: a failed
-// send must not affect ingestion or make Resend retry.
+// the template a desk admin wrote in Admin > Auto-response, with the AI's
+// suggested answer (see generate-draft, triggered first by draftThenRespond)
+// above it when one was ready in time. A desk with no template set
+// (desk_settings.auto_response_html null) sends nothing — this is opt-in per
+// desk, not a default every desk gets. Never throws: a failed send must not
+// affect ingestion or make Resend retry.
 //
 // HELPDESK_AUTORESPONSE_TEST_RECIPIENT redirects every auto-response to one
 // address instead of the real reporter, with the real address noted in the
@@ -244,7 +249,7 @@ async function sendAutoResponse(db: Db, ticketId: string) {
     if (error || !ticket) throw new Error(error?.message ?? 'ticket not found')
 
     const { data: settings, error: settingsErr } = await db.from('desk_settings')
-      .select('auto_response_html').eq('desk_id', ticket.current_desk_id).maybeSingle()
+      .select('auto_response_html, signature').eq('desk_id', ticket.current_desk_id).maybeSingle()
     if (settingsErr) throw settingsErr
     if (!settings?.auto_response_html) return // this desk hasn't set one up
 
@@ -261,9 +266,16 @@ async function sendAutoResponse(db: Db, ticketId: string) {
     const to = testRecipient || realTo
     if (!to) return
 
+    const { data: draft, error: draftErr } = await db.from('ticket_drafts')
+      .select('body').eq('ticket_id', ticketId).is('superseded_at', null)
+      .order('created_at', { ascending: false }).limit(1).maybeSingle()
+    if (draftErr) throw draftErr
+
     const html = renderAutoResponseHtml(settings.auto_response_html, {
       name: ticket.requester?.display_name ?? null,
       ticketNumber: ticket.ticket_number,
+      aiDraftBody: draft?.body ?? null,
+      deskSignature: settings.signature ?? null,
     })
     const subjectBase = ticket.subject && /^re:/i.test(ticket.subject) ? ticket.subject : `Re: ${ticket.subject || `Ticket #${ticket.ticket_number}`}`
     const subject = testRecipient && testRecipient !== realTo ? `[would go to ${realTo ?? 'unknown'}] ${subjectBase}` : subjectBase

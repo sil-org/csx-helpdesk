@@ -500,6 +500,22 @@ The template is plain HTML; write `[Name]` and `[#TICKET-ID]` anywhere in it
 and they're filled in before sending (a missing name falls back to "there").
 It needs the same `HELPDESK_RESEND_SENDING_API_KEY` as the alerts above.
 
+**The AI's suggested answer goes above the template, when one is ready in
+time.** `helpdesk-inbound` waits for `generate-draft` before sending the
+auto-response (same as it already did for the new-ticket agent alert), then
+puts that draft above the admin's template, inside its own card, ending with
+a fixed signature instead of the desk's own sign-off — since this email goes
+out unreviewed, it says plainly that it's a draft from an AI:
+
+> Kind regards,
+> Claude (helpdesk agent in training)
+> SIL Global Help Desk
+
+If no draft was ready (generation failed, or the ticket didn't need one —
+see generate-draft's `needs_draft`), the reporter just gets the template
+alone, same as before this was added. See `autoResponse.ts` (`AI_SIGNATURE`,
+`renderAutoResponseHtml`).
+
 While a desk's auto-response is still being tried out, set
 `HELPDESK_AUTORESPONSE_TEST_RECIPIENT` so every auto-response for every desk
 goes to one tester address instead of the real reporter (the real address is
@@ -629,16 +645,21 @@ and database).
 ### Prompt caching for drafts (optional setting)
 
 Every draft sends the desk's whole knowledge base to Claude. Anthropic can keep
-that text cached so a repeat costs a tenth of the normal price. Set
-`HELPDESK_PROMPT_CACHE` as an edge-function secret:
+that text cached so a repeat costs a tenth of the normal price, but only if
+another draft for the same desk (and the same sender-trust tier — verified SIL
+senders and everyone else use separate cache entries) lands before the cache
+expires. Set `HELPDESK_PROMPT_CACHE` as an edge-function secret:
 
-- `5m` (the default): cached for 5 minutes after each use. Best when a desk gets
-  several drafts close together; if drafts are sparse, each one pays a 25%
-  surcharge on the KB text for a cache nobody reuses.
+- `off` (the default): no caching. At this app's volume (well under a thousand
+  tickets a year across all desks), gaps between drafts for the same desk are
+  almost always longer than either TTL below, so caching would just add a 25%
+  (`5m`) or 100% (`1h`) surcharge on the KB text with nothing to redeem it.
+- `5m`: cached for 5 minutes after each use. Only worth it once a desk is
+  routinely getting several drafts within minutes of each other.
 - `1h`: cached for an hour. Costs double to write, so it only pays if the same
   desk gets about three or more drafts an hour.
-- `off`: no caching.
 
 Each draft logs its usage (`generate-draft usage` in the function logs, with
-`cache_read` and `cache_write` token counts). If `cache_read` is mostly 0 after
-the first draft for a desk, caching is not saving anything; try `1h`, or `off`.
+`cache_read` and `cache_write` token counts). If you turn caching on, check
+those logs after a while: if `cache_read` is mostly 0, it isn't saving
+anything and should go back to `off`.
