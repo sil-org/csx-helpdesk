@@ -114,7 +114,7 @@ export default function HelpCenter() {
       <div className="bg-white border-b border-gray-200">
         <div className="max-w-[760px] mx-auto px-6 pt-10 pb-8 flex flex-col gap-4">
           <h1 className="font-display text-[34px] leading-tight m-0">
-            {signedIn && profile?.display_name ? `How can we help, ${profile.display_name.split(' ')[0]}?` : 'How can we help?'}
+            How can we help?
           </h1>
           <form onSubmit={submit} role="search" className="flex items-center gap-3 border-2 rounded-xl bg-white px-4 h-14" style={{ borderColor: color }}>
             <Search size={20} className="text-gray-500 flex-none" aria-hidden="true" />

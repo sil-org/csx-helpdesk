@@ -17,11 +17,11 @@ export function getLinks({ desk, isDeskAdmin, isSuperAdmin } = {}) {
 
 // Reporter-facing pages (My Tickets, a ticket, Help center, an article,
 // Account) use this instead: nobody there has agent_desks access, and Help
-// center is public (spec decision 23), so "My tickets" only makes sense once
-// signed in.
-export function getReporterLinks({ signedIn } = {}) {
+// center is public (spec decision 23). "My tickets" is left off the sidebar
+// for now — email ingestion isn't live, so nobody has tickets yet; the
+// /my-tickets route itself still works for anyone who lands on it directly.
+export function getReporterLinks() {
   return [
     { to: '/help', label: 'Help center', icon: LifeBuoy },
-    ...(signedIn ? [{ to: '/my-tickets', label: 'My tickets', icon: Inbox }] : []),
   ]
 }
