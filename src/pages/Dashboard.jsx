@@ -1,14 +1,11 @@
 import { useEffect, useState } from 'react'
 import { Navigate } from 'react-router-dom'
-import { useAuth } from '../context/AuthContext'
 import { useHelpdesk } from '../context/HelpdeskContext'
-import { signOut } from '../lib/auth'
 import { hd } from '../lib/helpdesk'
 
 // Landing page after sign-in: routes to the most useful place for this
 // profile rather than showing a generic dashboard.
 export default function Dashboard() {
-  const { profile } = useAuth()
   const { agentDesks, isSuperAdmin, loading, error, refresh } = useHelpdesk()
   const [hasOwnTickets, setHasOwnTickets] = useState(null)
   const [refreshed, setRefreshed] = useState(false)
@@ -40,16 +37,6 @@ export default function Dashboard() {
   if (agentDesks.length) return <Navigate to={`/d/${agentDesks[0].slug}`} replace />
   if (isSuperAdmin) return <Navigate to="/admin" replace />
   if (hasOwnTickets) return <Navigate to="/my-tickets" replace />
-  if (hasOwnTickets === false) {
-    return (
-      <div className="min-h-screen flex flex-col items-center justify-center gap-3 text-center px-4">
-        <p className="text-gray-500 text-sm max-w-sm">
-          Signed in as {profile?.display_name} ({profile?.primary_email}), but you aren't on any desk yet and
-          don't have any tickets. Ask an admin to add you, or email a help desk address to open one.
-        </p>
-        <button onClick={signOut} className="text-sm font-medium text-gray-500 hover:text-gray-700">Sign out</button>
-      </div>
-    )
-  }
+  if (hasOwnTickets === false) return <Navigate to="/help" replace />
   return <div className="min-h-screen flex items-center justify-center text-gray-400">Loading&hellip;</div>
 }
